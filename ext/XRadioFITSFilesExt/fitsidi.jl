@@ -256,6 +256,22 @@ function signed_channel_widths(ch_width, sideband)
 end
 
 """
+    mirrored_bands(ch_width, lower_sideband) -> Vector{Bool}
+
+Which bands store their visibilities conjugated relative to the FITS-IDI
+definition: the lower-sideband ones (negative signed `ch_width`) when
+`lower_sideband` is `:mirrored`, none when it is `:sky`.
+
+    mirrored_bands([-5e5, 5e5], :mirrored) == [true, false]
+"""
+function mirrored_bands(ch_width, lower_sideband)
+    lower_sideband in (:sky, :mirrored) || throw(ArgumentError(
+        "lower_sideband must be :sky or :mirrored, got $(repr(lower_sideband))"
+    ))
+    return [w < 0 && lower_sideband === :mirrored for w in ch_width]
+end
+
+"""
     scan_ranges(source_id, jd; gap = 60.0) -> Vector{UnitRange{Int}}
 
 Segment time-ordered rows into scans.

@@ -2,7 +2,7 @@
 # runtests.jl is what loads it.
 const IDI = Base.get_extension(XRadio, :XRadioFITSFilesExt)
 using .IDI: baseline_antennas, channel_frequencies, pol_axis, pol_labels,
-    read_uv_rows, scan_ranges, signed_channel_widths
+    read_uv_rows, scan_ranges, signed_channel_widths, mirrored_bands
 
 @testset "FITS-IDI reading" begin
     @testset "polarization axis" begin
@@ -70,6 +70,12 @@ using .IDI: baseline_antennas, channel_frequencies, pol_axis, pol_labels,
         @test_throws "SIDEBAND 1 with CH_WIDTH -500000.0" signed_channel_widths([-5.0e5], [1])
         @test_throws "SIDEBAND 0" signed_channel_widths([5.0e5], [0])
         @test_throws "2 SIDEBAND values for 1 bands" signed_channel_widths([5.0e5], [1, 1])
+    end
+
+    @testset "lower-sideband bands are mirrored only when the caller says so" begin
+        @test mirrored_bands([-5.0e5, 5.0e5], :mirrored) == [true, false]
+        @test mirrored_bands([-5.0e5, 5.0e5], :sky) == [false, false]
+        @test_throws "must be :sky or :mirrored" mirrored_bands([5.0e5], :usb)
     end
 
     @testset "scan segmentation" begin
@@ -321,6 +327,14 @@ end
             @test f ≈ gt.frequencies[:, band]
             @test issorted(f; rev = true)
             @test first(f) ≈ gt.ref_freq + gt.band_freq[band] - 0.25 * gt.ch_width
+        end
+
+        # `:mirrored` reads lower-sideband bands as the conjugate of the default `:sky`.
+        mirrored = open(ProcessingSet, to_msv4(gt, "lsb_mirrored.ps.zarr"; lower_sideband = :mirrored))
+        for (a, b) in zip(values(ps), values(mirrored))
+            @test isequal(parent(b[:visibility]), conj.(parent(a[:visibility])))
+            @test parent(b[:weight]) == parent(a[:weight])
+            @test parent(b[:flag]) == parent(a[:flag])
         end
     end
 

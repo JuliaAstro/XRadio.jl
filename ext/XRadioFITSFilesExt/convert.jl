@@ -1179,6 +1179,7 @@ function XRadio.fitsidi2msv4(
         scan_intents = [XRadio.Intent(XRadio.ScanIntents.UNSPECIFIED)],
         spectral_window_intents::AbstractVector{<:AbstractString} = ["UNSPECIFIED"],
         spectral_windows = nothing,
+        lower_sideband = :sky,
         release_date::Union{Nothing, AbstractString} = nothing,
         integration_time::Union{Nothing, Real} = nothing,
         element_type::Union{Nothing, Type} = nothing,
@@ -1263,6 +1264,7 @@ function XRadio.fitsidi2msv4(
         Float64.(rowvalues(column(fqd, :CH_WIDTH), 1)),
         haskey(fqd, :SIDEBAND) ? Int.(rowvalues(column(fqd, :SIDEBAND), 1)) : nothing,
     )
+    mirrored = mirrored_bands(ch_width, lower_sideband)
     radiometer && any(iszero, ch_width) && throw(ArgumentError(
         "FITS-IDI FREQUENCY gives a zero CH_WIDTH, and the radiometer " *
             "conversion of CORRELAT weights needs the channel width"
@@ -1365,7 +1367,7 @@ function XRadio.fitsidi2msv4(
         gain_curve_date = _UNKNOWN_RELEASE_DATE,
         observation_span = maximum(times) - minimum(times),
         ref_freq, ref_pixl, band_freq, reference_frequency,
-        ch_width, radiometer, per_second, vis_scal, weight_scal, inttim,
+        ch_width, mirrored, radiometer, per_second, vis_scal, weight_scal, inttim,
         without_autocorrelations = Ref(0), perm, layout,
         # Stored as MSv4 states them, but validated on the way in: an intent
         # outside the ASDM enumerations cannot reach the store.
@@ -1533,11 +1535,14 @@ function _build_partition(s, rows, times, block, range, band, ::Type{F}) where {
             # (casacore `FitsIDItoMS.cc`: "FITS-IDI convention is conjugate of
             # AIPS and CASA convention"). `UVW` and the baseline antenna order
             # are shared by both and are carried across untouched. A reversed
-            # row is the conjugate of its partner order, which cancels this one.
+            # row is the conjugate of its partner order, and a mirrored band
+            # (`lower_sideband = :mirrored`) the conjugate of the definition;
+            # each cancels this conjugation once.
             q = reversed ? swapped[p] : p
             good = w > 0 && isfinite(re) && isfinite(im)
             norm = s.radiometer && good ? visnorm / (F(w) * per_row) : visnorm
-            vis[q, c, b, k] = C(re * norm, (reversed ? im : -im) * norm)
+            keep_sign = reversed ⊻ s.mirrored[band]
+            vis[q, c, b, k] = C(re * norm, (keep_sign ? im : -im) * norm)
             weight[q, c, b, k] = good ? w * scale : zero(F)
             flag[q, c, b, k] = !good
         end
