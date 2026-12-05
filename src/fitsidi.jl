@@ -134,6 +134,13 @@ says the datum must not be used and `WEIGHT` says how good it would have been.
 - `spectral_windows`: names of the spectral windows to convert, such as
   `["spw_0", "spw_1"]`; the rest are skipped. A window keeps the name it has in
   a full conversion. Defaults to every window in the file.
+- `lower_sideband`: how the file's lower-sideband bands store their
+  visibilities. The default, `:sky`, reads them as FITS-IDI defines a
+  visibility, ⟨E_a1 · conj(E_a2)⟩ at each channel's sky frequency. `:mirrored`
+  reads them as its conjugate, the product of the mixed-down signals, and
+  conjugates them back; it is for files whose lower- and upper-sideband bands
+  on one LO show fringe rates of opposite sign, such as those written by
+  DiFX 2.1. Upper-sideband bands are read as `:sky` either way.
 - `release_date`: ISO 8601 date on which the data may become public. Defaults
   to the MJD zero point, with a warning.
 - `integration_time`: seconds, required only for a file with no `INTTIM`
