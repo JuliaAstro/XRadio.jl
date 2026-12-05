@@ -1,5 +1,5 @@
 """
-    read_antab!(ps, path; ifs = nothing) -> ps
+    read_antab!(ps, path; ifs = nothing, margin = 0) -> ps
 
 Read the system temperatures and gain curves of the ANTAB file at `path` into
 every Measurement Set of `ps`, as the standard `system_calibration` (`TSYS`)
@@ -20,8 +20,10 @@ IFs the file covers and the IFs of `ps`'s windows must be the same.
 
 Stations are matched to antennas by name, and polarizations to receptors by the
 antenna's `polarization_type`. Each Measurement Set takes the rows that fall
-within its own time span, on the file's own clock (`TimeSystemCal`); an antenna
-the file says nothing about is `NaN`. ANTAB rows give a day of the year and no
+within its own time span widened by `margin` seconds on either side, on the
+file's own clock (`TimeSystemCal`); an antenna the file says nothing about is
+`NaN`. A positive `margin` gives a set the rows either side of it to
+interpolate between where none fall within its span. ANTAB rows give a day of the year and no
 year, which is taken as the one that puts each row nearest the set's first
 sample. A `GAIN` record holds where its `FREQ` range, if it states one, contains
 the window's reference frequency; `ELEV` curves are polynomials in elevation and
@@ -33,7 +35,8 @@ point.
 A Measurement Set that already has either dataset is an error rather than being
 overwritten; `delete!(branches(ms), :system_calibration)` removes one.
 """
-function read_antab!(ps::ProcessingSet, path::AbstractString; ifs = nothing)
+function read_antab!(ps::ProcessingSet, path::AbstractString; ifs = nothing, margin::Real = 0)
+    margin >= 0 || throw(ArgumentError("`margin` must be a nonnegative number of seconds, not $margin"))
     antab = _parse_antab(path)
     members = collect(values(ps))
     isempty(members) && throw(ArgumentError("the processing set holds no Measurement Sets"))
@@ -61,7 +64,7 @@ function read_antab!(ps::ProcessingSet, path::AbstractString; ifs = nothing)
     written = map(members, windows, spans) do ms, k, span
         roster = _antab_identity(ms)
         (;
-            system_calibration = _antab_tsys_dataset(antab, clock, roster, k, span, ms),
+            system_calibration = _antab_tsys_dataset(antab, clock, roster, k, (span[1] - margin, span[2] + margin), ms),
             gain_curve = _antab_gain_dataset(antab, roster, _reference_frequency(ms), interval),
         )
     end

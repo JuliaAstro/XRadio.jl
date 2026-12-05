@@ -94,6 +94,13 @@
             @test all(isnan, at("NN", "pol_0")) && all(isnan, at("ZZ", "pol_1"))
         end
 
+        widened = built()
+        @test_logs (:warn,) read_antab!(widened, antab(text); ifs, margin = 3600)
+        tsys = system_temperatures(widened[:synthetic_00])
+        @test lookup(tsys, TimeSystemCal) == 1.614816e9 .+ [-1.0, 0.0, 30.0, 60.0, 3600.0]
+        @test collect(tsys[AntennaName(At("AA")), ReceptorLabel(At("pol_0"))])[end] == 9.9
+        @test_throws "`margin` must be a nonnegative number of seconds" read_antab!(built(), antab(text); ifs, margin = -1)
+
         # DPFU is right then left; a GAIN record holds where its FREQ range
         # contains the window's reference frequency.
         low, high = gaincurves(ps[:synthetic_00]), gaincurves(ps[:synthetic_01])
