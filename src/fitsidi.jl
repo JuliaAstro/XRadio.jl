@@ -40,7 +40,7 @@ is carried.
 
 Each spectral window's frequency coordinate records its 1-based FITS-IDI band
 as the `fitsidi_band` attribute, an extension MSv4 has no field for. It is the
-AIPS IF number that ANTAB files index, which [`read_antab!`](@ref) reads.
+AIPS IF number, by which ANTAB files index their system temperatures.
 
 The four optional calibration and environment tables become sub-datasets of
 every partition they have something to say about: `SYSTEM_TEMPERATURE` becomes
