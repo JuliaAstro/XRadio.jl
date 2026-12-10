@@ -1088,7 +1088,7 @@ end
 See [`XRadio.fitsidi_gain_curves`](@ref).
 """
 function XRadio.fitsidi_gain_curves(path::AbstractString)
-    hdus = fits(path)
+    hdus = fitsidi_hdus(path)
     uv = require_table(hdus, "UV_DATA")
     fq = require_table(hdus, "FREQUENCY")
     freqid = Int(column(fq.data, :FREQID)[1])
@@ -1203,7 +1203,7 @@ function XRadio.fitsidi2msv4(
         release_date = _UNKNOWN_RELEASE_DATE
     end
 
-    hdus = fits(path)
+    hdus = fitsidi_hdus(path)
     primary = hdus[1]
     # An antenna number is only unique within its array, and the 256*a1 + a2
     # BASELINE packing carries no array. Two ARRAY_GEOMETRY tables would put two
