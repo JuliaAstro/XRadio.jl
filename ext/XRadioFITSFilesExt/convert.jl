@@ -1153,9 +1153,10 @@ end
 
 # MSv4 constrains `units` to a single literal for every array but `VISIBILITY` and
 # `SPECTRUM`, where it is a free string defaulting to `Jy`. Correlator output is
-# rarely in janskys, so the value comes from the `FLUX` column's `TUNIT`, spelled
-# as the file spells it. `JY` becomes `Jy` so a calibrated store agrees with the
-# rest of MSv4 on the name of a jansky.
+# rarely in janskys, so the value comes from the `FLUX` column's `TUNIT`, which
+# AIPS Memo 114 §4.1 requires to be `JY` or `UNCALIB`. `JY` becomes `Jy`, the rest
+# of MSv4's name for a jansky, and `UNCALIB` becomes `uncalib`, the name a store
+# with no stated units gets; any other value passes through as the file spells it.
 function _visibility_units(uv, path)
     u = column_units(uv, "FLUX")
     if u === nothing
@@ -1164,7 +1165,9 @@ function _visibility_units(uv, path)
                stated in the file." file = path
         return "uncalib"
     end
-    return uppercase(u) == "JY" ? "Jy" : u
+    uppercase(u) == "JY" && return "Jy"
+    uppercase(u) == "UNCALIB" && return "uncalib"
+    return u
 end
 
 """

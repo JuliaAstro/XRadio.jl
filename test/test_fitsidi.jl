@@ -469,7 +469,7 @@ end
         # would be a claim the file never made.
         gt = synthetic_fitsidi(joinpath(dir, "uncal.idifits"))
         ps = open(ProcessingSet, to_msv4(gt, "uncal.ps.zarr"))
-        @test metadata(ps[:uncal_00][:visibility])[:units] == "UNCALIB"
+        @test metadata(ps[:uncal_00][:visibility])[:units] == "uncalib"
         @test isempty(conversion_issues(ps))
 
         # FITS spells janskys `JY`; the rest of MSv4 spells them `Jy`.
