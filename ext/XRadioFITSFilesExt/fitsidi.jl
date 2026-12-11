@@ -193,7 +193,7 @@ function pol_labels(products, basis1::NTuple{2, <:AbstractString},
 end
 
 """
-    baseline_antennas(code) -> (antenna1, antenna2)
+    decode_baseline(code) -> (antenna1, antenna2)
 
 Decode a FITS-IDI `BASELINE` value into its two `NOSTA` antenna numbers.
 
@@ -201,9 +201,9 @@ The column packs them as `256 * antenna1 + antenna2`, which only round-trips
 for numbers below 256; arrays larger than that use a separate convention this
 does not implement, so a code implying an out-of-range antenna is an error.
 
-    baseline_antennas(258) == (1, 2)
+    decode_baseline(258) == (1, 2)
 """
-function baseline_antennas(code::Integer)
+function decode_baseline(code::Integer)
     a1, a2 = divrem(Int(code), 256)
     (1 <= a1 <= 255 && 1 <= a2 <= 255) || throw(ArgumentError(
         "FITS-IDI BASELINE $code does not decode to two antennas in 1:255"
@@ -339,7 +339,7 @@ one entry per row. `jd` and `day` are the timestamp FITS-IDI splits across
 `DATE` and `TIME` so that the whole-day part stays exactly representable; adding
 them costs precision, so callers do it once. `uvw` is `(nrows, 3)` in **seconds
 of light travel**, as the file writes it. `baseline` is the packed code that
-[`baseline_antennas`](@ref) unpacks.
+[`decode_baseline`](@ref) unpacks.
 
 Only `DATE`, `TIME`, `BASELINE` and the `UU`/`VV`/`WW` triple are required of a
 FITS-IDI file. `source_id` and `freqid` fall back to 1, which is what a file

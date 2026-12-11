@@ -325,7 +325,7 @@ end
 # coordinate carries what each baseline actually measures.
 function _partition_polarization(products, bases, codes)
     perbaseline = map(codes) do code
-        a1, a2 = baseline_antennas(code)
+        a1, a2 = decode_baseline(code)
         for a in (a1, a2)
             haskey(bases, a) || throw(ArgumentError(
                 "FITS-IDI BASELINE $code names antenna $a, which the ANTENNA " *
@@ -335,7 +335,7 @@ function _partition_polarization(products, bases, codes)
         pol_labels(products, bases[a1], bases[a2])
     end
     counts = Dict{Tuple{String, String}, Int}()
-    for code in codes, a in baseline_antennas(code)
+    for code in codes, a in decode_baseline(code)
         counts[bases[a]] = get(counts, bases[a], 0) + 1
     end
     majority = argmax(b -> counts[b], keys(counts))
@@ -455,7 +455,7 @@ end
 # written as a slice.
 function _apply_flags!(flag, ranges, codes, times, source_at, band, freqid, nchan)
     isempty(ranges) && return flag
-    antennas = map(baseline_antennas, codes)
+    antennas = map(decode_baseline, codes)
     # A correlator writes one row per antenna dropout, so a real table has
     # thousands of them and all but a few cover times outside any one scan.
     # `times` is sorted, so its ends bound the partition.
@@ -1428,13 +1428,13 @@ end
 function _divide_by_autocorrelations!(weight, flag, vis, codes, products)
     autos = Dict{Int, Int}()
     for (b, code) in pairs(codes)
-        a1, a2 = baseline_antennas(code)
+        a1, a2 = decode_baseline(code)
         a1 == a2 && (autos[a1] = b)
     end
     isempty(autos) && return false
     same = Dict(p[1] => q for (q, p) in pairs(products) if p[1] == p[2])
     for (b, code) in pairs(codes)
-        b1, b2 = map(a -> get(autos, a, 0), baseline_antennas(code))
+        b1, b2 = map(a -> get(autos, a, 0), decode_baseline(code))
         for p in axes(weight, 1)
             q1, q2 = get(same, products[p][1], 0), get(same, products[p][2], 0)
             for k in axes(weight, 4), c in axes(weight, 2)
@@ -1456,11 +1456,11 @@ _autocorrelation(vis, flag, q, c, b, k) =
 
 # A baseline's code with the lower antenna number first.
 function _ordered_code(code)
-    a1, a2 = baseline_antennas(code)
+    a1, a2 = decode_baseline(code)
     return 256 * min(a1, a2) + max(a1, a2)
 end
 
-_reversed(code) = >(baseline_antennas(code)...)
+_reversed(code) = >(decode_baseline(code)...)
 
 # One MSv4: the rows of `range` for one band, regridded onto the dense grid
 # their distinct times and baselines imply.
@@ -1514,7 +1514,7 @@ function _build_partition(s, rows, times, block, range, band, ::Type{F}) where {
         b = base_of[_ordered_code(rows.baseline[r])]
         reversed = _reversed(rows.baseline[r])
         written[b, k] && throw(ArgumentError(
-            "UV_DATA row $r writes baseline $(join(baseline_antennas(rows.baseline[r]), "-")) " *
+            "UV_DATA row $r writes baseline $(join(decode_baseline(rows.baseline[r]), "-")) " *
                 "at a time another row already wrote"
         ))
         written[b, k] = true
@@ -1569,7 +1569,7 @@ function _build_partition(s, rows, times, block, range, band, ::Type{F}) where {
     integration = s.inttim[first(range)]
 
     quantity(v, units) = XRadio.Measure(v, Dict{Symbol, Any}(:units => units, :type => "quantity"))
-    antennas = map(baseline_antennas, codes)
+    antennas = map(decode_baseline, codes)
     numbers = sort!(unique(Iterators.flatten(antennas)))
     # The calibration and environment sub-datasets, each left out where the
     # file has no such table or where nothing it holds covers this partition.
