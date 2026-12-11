@@ -5,12 +5,10 @@
 # access primitives for cards and columns, the arithmetic the format states
 # rather than stores, and one bulk reader for `UV_DATA`'s per-row columns.
 #
-# The two access patterns exist because the file has two scales. Every table
-# but `UV_DATA` is at most a few thousand rows and is read column by column
-# through FITSFiles. `UV_DATA` is the observation itself — hundreds of
-# thousands of rows of tens of kilobytes each — so it is decoded straight from
-# the memory-mapped data unit, its per-row columns in one strided pass over the
-# leading bytes of each row.
+# The file is opened memory-mapped, so a table's columns read only the rows
+# indexed. That matters for `UV_DATA`, the observation itself — hundreds of
+# thousands of rows of tens of kilobytes each — whose per-row columns are read
+# whole and whose data matrix is read one block of rows at a time.
 
 # ── Cards and columns ────────────────────────────────────────────────────────
 
@@ -21,16 +19,10 @@
 _trim(s::AbstractString) = String(strip(s, ('\0', ' ')))
 _trim(s) = _trim(string(s))
 
-# The lazy descriptor behind an HDU. `hdu.data` materializes on some FITSFiles
-# versions, which for `UV_DATA` means reading the entire observation; the
-# descriptor carries the byte layout without touching the data block.
-_descriptor(hdu) = getfield(hdu, :data)
+# The HDUs of a FITS-IDI file, each table's columns memory-mapped.
+fitsidi_hdus(path) = fits(path; access = :mapped)
 
-# The memory-mapped data unit; it becomes invalid if the file is truncated.
-_bytes(hdu) = getfield(_descriptor(hdu), :bytes)
-
-_nrows(hdu) = Int(_descriptor(hdu).format.shape[2])
-_rowlength(hdu) = Int(_descriptor(hdu).format.shape[1])
+_nrows(hdu) = Int(card(hdu, "NAXIS2", 0))
 
 # The named HDU, by trimmed `EXTNAME`, or `nothing` when the file omits it.
 # FITS-IDI makes several tables optional.
@@ -61,11 +53,17 @@ card_string(hdu, key, default = "") = _trim(card(hdu, key, default))
 # FITS makes `TUNIT` optional, so an absent one means the units are unstated
 # rather than dimensionless.
 function column_units(hdu, name::AbstractString)
+    n = column_number(hdu, name)
+    isnothing(n) && return nothing
+    u = card_string(hdu, "TUNIT$n")
+    return isempty(u) ? nothing : u
+end
+
+# The `n` of the column named `name` by its `TTYPEn`, or `nothing`.
+function column_number(hdu, name::AbstractString)
     i = 1
     while haskey(hdu.cards, "TTYPE$i")
-        card_string(hdu, "TTYPE$i") == name && return let u = card_string(hdu, "TUNIT$i")
-            isempty(u) ? nothing : u
-        end
+        card_string(hdu, "TTYPE$i") == name && return i
         i += 1
     end
     return nothing
@@ -195,7 +193,7 @@ function pol_labels(products, basis1::NTuple{2, <:AbstractString},
 end
 
 """
-    baseline_antennas(code) -> (antenna1, antenna2)
+    decode_baseline(code) -> (antenna1, antenna2)
 
 Decode a FITS-IDI `BASELINE` value into its two `NOSTA` antenna numbers.
 
@@ -203,9 +201,9 @@ The column packs them as `256 * antenna1 + antenna2`, which only round-trips
 for numbers below 256; arrays larger than that use a separate convention this
 does not implement, so a code implying an out-of-range antenna is an error.
 
-    baseline_antennas(258) == (1, 2)
+    decode_baseline(258) == (1, 2)
 """
-function baseline_antennas(code::Integer)
+function decode_baseline(code::Integer)
     a1, a2 = divrem(Int(code), 256)
     (1 <= a1 <= 255 && 1 <= a2 <= 255) || throw(ArgumentError(
         "FITS-IDI BASELINE $code does not decode to two antennas in 1:255"
@@ -302,64 +300,33 @@ end
 
 # ── UV_DATA's per-row columns ────────────────────────────────────────────────
 
-_fieldname(field) = rstrip(String(field.name))
-
-# The byte readers here decode raw bytes, so they apply none of the TSCAL/TZERO
-# scaling that column access would. The failure is silent, so reject a column
-# carrying either.
-function _unscaled(field)
-    scale = something(field.scale, 1)
-    zero = something(field.zero, 0)
+# The UV_DATA column `name`, checked to hold one unscaled value per row.
+# FITSFiles scales a Float32 column in Float32, too coarse for a time offset,
+# so a scaled column is refused rather than read.
+function _row_column(uv_hdu, name::Symbol)
+    n = column_number(uv_hdu, String(name))
+    scale, zero = card(uv_hdu, "TSCAL$n", 1), card(uv_hdu, "TZERO$n", 0)
     (scale == 1 && zero == 0) || throw(ArgumentError(
-        "UV_DATA column $(_fieldname(field)) is scaled " *
-            "(TSCAL $scale, TZERO $zero), which this reader does not apply"
+        "UV_DATA column $name is scaled (TSCAL $scale, TZERO $zero); this " *
+            "reader reads unscaled per-row columns"
     ))
-    return field
+    values = column(uv_hdu.data, name)
+    ndims(values) == 1 || throw(ArgumentError(
+        "UV_DATA column $name holds $(size(values, 2)) values per row; this " *
+            "reader reads scalar columns"
+    ))
+    return values
 end
 
-function _scalar(field)
-    _unscaled(field)
-    field.leng == 1 || throw(ArgumentError(
-        "UV_DATA column $(_fieldname(field)) holds $(field.leng) " *
-            "values per row; this reader decodes scalar columns"
-    ))
-    return field
-end
-
-# FITS is big-endian; `S` is the type the file stores and `T` the type wanted.
-# `out` is one column per row, `stride` the distance between rows within `buf`,
-# and `off` the 1-based byte offset in `buf` of the field in the first row.
-# The caller keeps every byte read within `buf`.
-function _decode!(
-        out::Matrix{T}, ::Type{S}, buf::Vector{UInt8}, stride::Int, off::Int
-    ) where {T, S}
-    GC.@preserve buf for r in axes(out, 2)
-        base = (r - 1) * stride + off
-        for k in axes(out, 1)
-            out[k, r] = T(ntoh(unsafe_load(Ptr{S}(pointer(buf, base + (k - 1) * sizeof(S))))))
-        end
+# Copies each column of `columns` into the vector of `outs` beside it, one row
+# at a time. A row is tens of kilobytes, so reading column after column would
+# page the whole file in once per column.
+function _read_rows!(outs::Tuple, columns::Tuple)
+    for r in eachindex(first(outs))
+        map((out, col) -> out[r] = col[r], outs, columns)
     end
-    return out
+    return outs
 end
-
-# Decodes `field` for the rows of `out`, the first of them starting at byte
-# `start + 1` of `buf`.
-function _decode_field!(out::Matrix, field, buf::Vector{UInt8}, stride::Int, start::Int = 0)
-    off = start + first(field.slice)
-    S = field.type
-    S === Float64 && return _decode!(out, Float64, buf, stride, off)
-    S === Float32 && return _decode!(out, Float32, buf, stride, off)
-    S === Int64 && return _decode!(out, Int64, buf, stride, off)
-    S === Int32 && return _decode!(out, Int32, buf, stride, off)
-    S === Int16 && return _decode!(out, Int16, buf, stride, off)
-    throw(ArgumentError(
-        "UV_DATA column $(_fieldname(field)) has type $S, which is not a " *
-            "numeric type this reader decodes"
-    ))
-end
-
-_row_column(::Type{T}, field, buf::Vector{UInt8}, rowlen::Int, n::Int) where {T} =
-    vec(_decode_field!(Matrix{T}(undef, 1, n), field, buf, rowlen))
 
 """
     read_uv_rows(uv_hdu) -> NamedTuple
@@ -372,7 +339,7 @@ one entry per row. `jd` and `day` are the timestamp FITS-IDI splits across
 `DATE` and `TIME` so that the whole-day part stays exactly representable; adding
 them costs precision, so callers do it once. `uvw` is `(nrows, 3)` in **seconds
 of light travel**, as the file writes it. `baseline` is the packed code that
-[`baseline_antennas`](@ref) unpacks.
+[`decode_baseline`](@ref) unpacks.
 
 Only `DATE`, `TIME`, `BASELINE` and the `UU`/`VV`/`WW` triple are required of a
 FITS-IDI file. `source_id` and `freqid` fall back to 1, which is what a file
@@ -384,23 +351,19 @@ so a `SCAN` column is a correlator's own addition and is read when offered.
 One pass over the file, reading only the leading bytes of each row.
 """
 function read_uv_rows(uv_hdu)
-    desc = _descriptor(uv_hdu)
     n = _nrows(uv_hdu)
-    rowlen = _rowlength(uv_hdu)
-
-    byname = Dict(Symbol(rstrip(String(f.name))) => f for f in desc.fields)
+    names = keys(uv_hdu.data)
     function field(name::Symbol)
-        haskey(byname, name) ||
-            throw(ArgumentError("UV_DATA has no $name column"))
-        return _scalar(byname[name])
+        name in names || throw(ArgumentError("UV_DATA has no $name column"))
+        return name
     end
     # AIPS Memo 114r makes several random parameters conditional — `SOURCE_ID`
     # only when the file holds more than one source, `FREQID` only when it holds
     # more than one setup, `INTTIM` never — and states three spellings of
     # `SOURCE_ID` to be synonymous.
-    function optional_field(names::Symbol...)
-        for name in names
-            haskey(byname, name) && return _scalar(byname[name])
+    function optional_field(candidates::Symbol...)
+        for name in candidates
+            name in names && return name
         end
         return nothing
     end
@@ -412,7 +375,7 @@ function read_uv_rows(uv_hdu)
     # seconds despite naming wavelengths, which the memo tells readers to expect.
     function uvw_field(axis::Char)
         base = string(axis, axis)
-        for name in keys(byname)
+        for name in names
             full = String(name)
             startswith(full, base) || continue
             occursin("NCP", full) && throw(ArgumentError(
@@ -420,7 +383,7 @@ function read_uv_rows(uv_hdu)
                     "at the north pole rather than at the source; this reader " *
                     "handles ---SIN"
             ))
-            return _scalar(byname[name])
+            return name
         end
         throw(ArgumentError("UV_DATA has no $base column"))
     end
@@ -436,20 +399,24 @@ function read_uv_rows(uv_hdu)
     scan = optional_field(:SCAN, :SCAN_NUMBER, Symbol("SCAN NO"), :SCANNO)
 
     uu, vv, ww = uvw_field('U'), uvw_field('V'), uvw_field('W')
-    bytes = _bytes(uv_hdu)
-    col(::Type{T}, f) where {T} = _row_column(T, f, bytes, rowlen, n)
-    col(::Type{T}, ::Nothing, default) where {T} = fill(T(default), n)
-    col(::Type{T}, f, default) where {T} = col(T, f)
+    wanted = (;
+        jd = (Float64, date), day = (Float64, time), baseline = (Int32, baseline),
+        source_id = (Int32, source), freqid = (Int32, freqid),
+        integration_time = (Float64, inttim), scan = (Int32, scan), array = (Int32, array),
+        uu = (Float64, uu), vv = (Float64, vv), ww = (Float64, ww),
+    )
+    present = filter(k -> !isnothing(last(wanted[k])), keys(wanted))
+    outs = map(k -> Vector{first(wanted[k])}(undef, n), present)
+    _read_rows!(outs, map(k -> _row_column(uv_hdu, last(wanted[k])), present))
+    got = NamedTuple{present}(outs)
+    col(key, default = nothing) = haskey(got, key) ? got[key] : default
 
-    uvw = Matrix{Float64}(undef, n, 3)
-    for (k, f) in enumerate((uu, vv, ww))
-        uvw[:, k] = col(Float64, f)
-    end
+    uvw = hcat(got.uu, got.vv, got.ww)
 
     # A single array need not number itself, but two arrays sharing one
     # UV_DATA would collide in the 256*a1 + a2 baseline packing.
     if array !== nothing
-        arrays = unique(col(Int32, array))
+        arrays = unique(got.array)
         length(arrays) == 1 || throw(ArgumentError(
             "UV_DATA spans arrays $(Int.(arrays)); this reader handles one array, " *
                 "whose antenna numbering the BASELINE packing assumes"
@@ -457,13 +424,11 @@ function read_uv_rows(uv_hdu)
     end
 
     return (;
-        jd = col(Float64, date),
-        day = col(Float64, time),
-        baseline = col(Int32, baseline),
-        source_id = col(Int32, source, 1),
-        freqid = col(Int32, freqid, 1),
-        integration_time = inttim === nothing ? nothing : col(Float64, inttim),
-        scan = scan === nothing ? nothing : col(Int32, scan),
+        got.jd, got.day, got.baseline,
+        source_id = col(:source_id, fill(Int32(1), n)),
+        freqid = col(:freqid, fill(Int32(1), n)),
+        integration_time = col(:integration_time),
+        scan = col(:scan),
         uvw,
     )
 end
@@ -516,10 +481,8 @@ a `D`-format column, `Float32` for every other form the reader decodes,
 including the integer ones, which carry fewer digits than a `Float32` holds.
 """
 function flux_element_type(uv_hdu)
-    fields = _descriptor(uv_hdu).fields
-    i = findfirst(f -> _fieldname(f) == "FLUX", fields)
-    i === nothing && throw(ArgumentError("UV_DATA has no FLUX column"))
-    return fields[i].type === Float64 ? Float64 : Float32
+    haskey(uv_hdu.data, :FLUX) || throw(ArgumentError("UV_DATA has no FLUX column"))
+    return eltype(uv_hdu.data.FLUX) === Float64 ? Float64 : Float32
 end
 
 """
@@ -552,7 +515,7 @@ function read_uv_block(
     (first(bands) >= 1 && last(bands) <= layout.no_band) || throw(ArgumentError(
         "UV_DATA bands $bands lie outside the data matrix's 1:$(layout.no_band)"
     ))
-    data = _descriptor(uv_hdu)
+    data = uv_hdu.data
 
     haskey(data, :FLUX) || throw(ArgumentError("UV_DATA has no FLUX column"))
     perband = layout.ncomplex * layout.no_stkd * layout.no_chan

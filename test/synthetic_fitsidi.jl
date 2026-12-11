@@ -529,7 +529,8 @@ function synthetic_fitsidi(
     isempty(weathers) || push!(hdus, _synthetic_weather_hdu(weathers, g))
     isempty(gain_curves) ||
         push!(hdus, _synthetic_gaincurve_hdu(gain_curves, g, gain_curve_terms))
-    write(path, hdus)
+    # FITS-IDI's units (`METERS`, `JY`, …) are not FITS unit strings.
+    write(path, hdus; check = false)
     foreach(name -> _append_empty_table(path, name, g), empty_tables)
 
     return (;

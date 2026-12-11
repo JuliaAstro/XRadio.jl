@@ -1,7 +1,7 @@
 # The FITS-IDI reader is internal to the extension; `using FITSFiles` in
 # runtests.jl is what loads it.
 const IDI = Base.get_extension(XRadio, :XRadioFITSFilesExt)
-using .IDI: baseline_antennas, channel_frequencies, pol_axis, pol_labels,
+using .IDI: decode_baseline, channel_frequencies, pol_axis, pol_labels,
     read_uv_rows, scan_ranges, signed_channel_widths, mirrored_bands
 
 @testset "FITS-IDI reading" begin
@@ -41,12 +41,12 @@ using .IDI: baseline_antennas, channel_frequencies, pol_axis, pol_labels,
     end
 
     @testset "baseline packing" begin
-        @test baseline_antennas(258) == (1, 2)
-        @test baseline_antennas(515) == (2, 3)
-        @test baseline_antennas(256 * 10 + 10) == (10, 10)
+        @test decode_baseline(258) == (1, 2)
+        @test decode_baseline(515) == (2, 3)
+        @test decode_baseline(256 * 10 + 10) == (10, 10)
         # 0 is not an antenna number, so neither half may be zero.
-        @test_throws "does not decode to two antennas" baseline_antennas(256)
-        @test_throws "does not decode to two antennas" baseline_antennas(5)
+        @test_throws "does not decode to two antennas" decode_baseline(256)
+        @test_throws "does not decode to two antennas" decode_baseline(5)
     end
 
     @testset "channel frequencies" begin
@@ -196,7 +196,7 @@ end
         for r in 1:nrow
             b, k = cell(gt, rows, r)
             @test rows.source_id[r] == gt.time_source[k]
-            @test baseline_antennas(rows.baseline[r]) == gt.baselines[b]
+            @test decode_baseline(rows.baseline[r]) == gt.baselines[b]
             @test rows.uvw[r, :] == Float64.(gt.uvw[:, b, k])
 
             # FLUX runs COMPLEX fastest, then STOKES, then FREQ, then BAND.
@@ -469,7 +469,7 @@ end
         # would be a claim the file never made.
         gt = synthetic_fitsidi(joinpath(dir, "uncal.idifits"))
         ps = open(ProcessingSet, to_msv4(gt, "uncal.ps.zarr"))
-        @test metadata(ps[:uncal_00][:visibility])[:units] == "UNCALIB"
+        @test metadata(ps[:uncal_00][:visibility])[:units] == "uncalib"
         @test isempty(conversion_issues(ps))
 
         # FITS spells janskys `JY`; the rest of MSv4 spells them `Jy`.
@@ -1572,7 +1572,7 @@ if isfile(QBAND_PATH)
         )
         rows = read_uv_rows(uv)
         for r in (1, 5_000, 200_000, 500_000)
-            a1, a2 = baseline_antennas(rows.baseline[r])
+            a1, a2 = decode_baseline(rows.baseline[r])
             a1 == a2 && continue
             predicted = uvw_of(
                 of[a1] .- of[a2], ra[Int(rows.source_id[r])],
@@ -1633,7 +1633,7 @@ if isfile(QBAND_PATH)
         @test unique(rows.integration_time) == [0.5]
 
         # 10 antennas including autocorrelations.
-        pairs = baseline_antennas.(rows.baseline)
+        pairs = decode_baseline.(rows.baseline)
         @test length(unique(pairs)) == 55
         @test all(p -> 1 <= p[1] <= 10 && 1 <= p[2] <= 10, pairs)
 
