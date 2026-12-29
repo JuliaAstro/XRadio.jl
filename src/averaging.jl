@@ -308,7 +308,7 @@ function _average_cells(v, f, w, adim::Int, label_of::Vector{Int}, nlabel::Int)
     end
     Tv = eltype(v)
     vout = map((n, d) -> iszero(d) ? _nan(Tv) : convert(Tv, n / d), num, den)
-    return vout, convert(Array{eltype(w)}, den), iszero.(den), cw
+    return vout, convert(Array{eltype(w)}, den), map(iszero, den), cw
 end
 
 _nan(::Type{T}) where {T <: Complex} = T(NaN, NaN)

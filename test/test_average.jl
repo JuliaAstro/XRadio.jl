@@ -58,6 +58,7 @@ using XRadio: Testing, subdataset
         @test (at(V, 2, 1, 1), at(W, 2, 1, 1)) == (4, 1)
         @test at(V, 3, 1, 1) == 1 && at(W, 3, 1, 1) == 2
         @test all(==(4), W[Ti(2)]) && all(==(1), V[Ti(2)]) && !any(F[Ti(2)])
+        @test parent(F) isa Array{Bool}
     end
 
     @testset "uvw, epochs and integration time" begin

@@ -139,7 +139,7 @@ function measurement_set(;
         baseline_antenna2_name = last.(pairs_),
         uvw_label = ["u", "v", "w"],
         visibility = ones(eltype, shape),
-        flag = falses(shape),
+        flag = fill(false, shape),
         weight = ones(real(eltype), shape),
         uvw = zeros(3, nb, nt),
         field_name = fill(String(field), nt),

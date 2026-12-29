@@ -188,6 +188,7 @@ end
         ms = ps[3]
         @test size(ms[:visibility]) == (4, 6, 6, 5)
         @test all(==(1), ms[:visibility]) && !any(ms[:flag]) && all(==(1), ms[:weight])
+        @test parent(ms[:flag]) isa Array{Bool}
         @test first(lookup(ms, Ti)) - first(lookup(ps[1], Ti)) == 7 * 30.0
         @test first(lookup(ps[2], Frequency)) - first(lookup(ps[1], Frequency)) == 1.0e8
         @test antennas(ms) == ["A1", "A2", "A3", "A4"]
